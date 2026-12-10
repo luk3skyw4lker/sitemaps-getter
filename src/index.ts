@@ -1,9 +1,50 @@
 import axios, { AxiosError } from 'axios';
 
-export const getSitemapEntries = async (
+export interface GetSitemapEntriesOptions {
+	/**
+	 * Maximum number of nested sitemap index levels to follow below the root
+	 * sitemap. Defaults to 5.
+	 */
+	maxDepth?: number;
+	/**
+	 * Maximum total number of sitemaps fetched (including the root) during a
+	 * single call. Defaults to 1000.
+	 */
+	maxSitemaps?: number;
+}
+
+const DEFAULT_OPTIONS: Required<GetSitemapEntriesOptions> = {
+	maxDepth: 5,
+	maxSitemaps: 1000
+};
+
+interface Context {
+	options: Required<GetSitemapEntriesOptions>;
+	visited: Set<string>;
+	fetched: number;
+}
+
+const normalizeUrl = (url: string) => {
+	try {
+		const parsed = new URL(url);
+		parsed.hash = '';
+		return parsed.href;
+	} catch {
+		return url;
+	}
+};
+
+const stripUndefined = <T extends object>(value: T): Partial<T> =>
+	Object.fromEntries(
+		Object.entries(value).filter(([, v]) => v !== undefined)
+	) as Partial<T>;
+
+const fetchEntries = async (
 	url: string,
-	filteringRegex?: RegExp
-) => {
+	filteringRegex: RegExp | undefined,
+	depth: number,
+	context: Context
+): Promise<string[]> => {
 	const locRegex = /(?<=<loc>)(.+?)(?=<\/loc>)/g;
 
 	try {
@@ -18,9 +59,27 @@ export const getSitemapEntries = async (
 				: indexes;
 		}
 
+		const children = indexes.filter(index => {
+			const key = normalizeUrl(index);
+
+			if (
+				depth + 1 > context.options.maxDepth ||
+				context.visited.has(key) ||
+				context.fetched >= context.options.maxSitemaps
+			) {
+				return false;
+			}
+
+			context.visited.add(key);
+			context.fetched++;
+			return true;
+		});
+
 		await Promise.allSettled(
-			indexes.map(async index => {
-				allResults.push(...(await getSitemapEntries(index, filteringRegex)));
+			children.map(async index => {
+				allResults.push(
+					...(await fetchEntries(index, filteringRegex, depth + 1, context))
+				);
 			})
 		);
 
@@ -32,4 +91,18 @@ export const getSitemapEntries = async (
 			}`
 		);
 	}
+};
+
+export const getSitemapEntries = async (
+	url: string,
+	filteringRegex?: RegExp,
+	options: GetSitemapEntriesOptions = {}
+): Promise<string[]> => {
+	const context: Context = {
+		options: { ...DEFAULT_OPTIONS, ...stripUndefined(options) },
+		visited: new Set([normalizeUrl(url)]),
+		fetched: 1
+	};
+
+	return fetchEntries(url, filteringRegex, 0, context);
 };
