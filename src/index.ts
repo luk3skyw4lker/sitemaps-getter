@@ -17,12 +17,24 @@ export interface GetSitemapEntriesOptions {
 	 * host, so this is disabled by default.
 	 */
 	allowCrossOrigin?: boolean;
+	/**
+	 * Request timeout in milliseconds for each sitemap fetch. Defaults to
+	 * 10000 (10 seconds). Use 0 to disable.
+	 */
+	timeout?: number;
+	/**
+	 * Maximum size in bytes of each sitemap response. Defaults to 50 MB, the
+	 * maximum uncompressed sitemap size allowed by the sitemaps protocol.
+	 */
+	maxContentLength?: number;
 }
 
 const DEFAULT_OPTIONS: Required<GetSitemapEntriesOptions> = {
 	maxDepth: 5,
 	maxSitemaps: 1000,
-	allowCrossOrigin: false
+	allowCrossOrigin: false,
+	timeout: 10_000,
+	maxContentLength: 50 * 1024 * 1024
 };
 
 interface Context {
@@ -66,7 +78,10 @@ const fetchEntries = async (
 
 	try {
 		const allResults: string[] = [];
-		const { data: xml } = await axios.get<string>(url);
+		const { data: xml } = await axios.get<string>(url, {
+			timeout: context.options.timeout,
+			maxContentLength: context.options.maxContentLength
+		});
 
 		const indexes = [...new Set(xml.replace(/\n|\r/g, '').match(locRegex))];
 
