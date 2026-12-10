@@ -21,6 +21,9 @@
   ],
   "author": "luk3ksyw4lker",
   "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
   "bugs": {
     "url": "https://github.com/luk3skyw4lker/sitemaps-getter/issues"
   },
