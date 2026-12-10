@@ -6,7 +6,8 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "prepublishOnly": "npm run build",
-    "build": "tsc"
+    "build": "tsc",
+    "test": "node --import tsx --test --test-timeout=10000 test/*.test.ts"
   },
   "repository": {
     "type": "git",
@@ -29,6 +30,7 @@
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.3"
   }
 }
