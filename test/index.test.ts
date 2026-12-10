@@ -112,11 +112,48 @@ test('filteringRegex still filters entries', async () => {
 	]);
 });
 
+test('self-referencing sitemap index terminates', { timeout: 5000 }, async () => {
+	server.hits.clear();
+	const entries = await getSitemapEntries(`${server.base}/self.xml`);
+	assert.deepEqual(entries, []);
+	assert.equal(server.hits.get('/self.xml'), 1);
+});
+
+test('cyclic sitemap indexes terminate', { timeout: 5000 }, async () => {
+	server.hits.clear();
+	const entries = await getSitemapEntries(`${server.base}/cycle-a.xml`);
+	assert.deepEqual(entries, []);
+	assert.equal(server.hits.get('/cycle-a.xml'), 1);
+	assert.equal(server.hits.get('/cycle-b.xml'), 1);
+});
+
 test('nested sitemap index across 2 levels', async () => {
 	const entries = await getSitemapEntries(`${server.base}/nested.xml`);
 	assert.deepEqual(entries.sort(), [
 		'https://example.com/one',
 		'https://example.com/two'
 	]);
+});
+
+test('maxDepth limits how deep indexes are followed', async () => {
+	const url = `${server.base}/deep-0.xml`;
+	assert.deepEqual(await getSitemapEntries(url, undefined, { maxDepth: 3 }), [
+		'https://example.com/deep'
+	]);
+	assert.deepEqual(
+		await getSitemapEntries(url, undefined, { maxDepth: 2 }),
+		[]
+	);
+});
+
+test('maxSitemaps caps the total number of fetches', async () => {
+	server.hits.clear();
+	const entries = await getSitemapEntries(
+		`${server.base}/nested.xml`,
+		undefined,
+		{ maxSitemaps: 3 }
+	);
+	assert.deepEqual(entries, []);
+	assert.equal(server.total(), 3);
 });
 
