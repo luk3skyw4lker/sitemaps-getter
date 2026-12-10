@@ -11,28 +11,45 @@ export interface GetSitemapEntriesOptions {
 	 * single call. Defaults to 1000.
 	 */
 	maxSitemaps?: number;
+	/**
+	 * Follow child sitemaps hosted on a different hostname than the root
+	 * sitemap. The sitemaps protocol requires child sitemaps to be on the same
+	 * host, so this is disabled by default.
+	 */
+	allowCrossOrigin?: boolean;
 }
 
 const DEFAULT_OPTIONS: Required<GetSitemapEntriesOptions> = {
 	maxDepth: 5,
-	maxSitemaps: 1000
+	maxSitemaps: 1000,
+	allowCrossOrigin: false
 };
 
 interface Context {
 	options: Required<GetSitemapEntriesOptions>;
+	rootHostname: string;
 	visited: Set<string>;
 	fetched: number;
 }
 
-const normalizeUrl = (url: string) => {
+const parseUrl = (url: string) => {
 	try {
-		const parsed = new URL(url);
-		parsed.hash = '';
-		return parsed.href;
+		return new URL(url);
 	} catch {
-		return url;
+		return undefined;
 	}
 };
+
+const normalizeUrl = (url: URL) => {
+	const normalized = new URL(url.href);
+	normalized.hash = '';
+	return normalized.href;
+};
+
+const isAllowedChild = (url: URL, context: Context) =>
+	(url.protocol === 'http:' || url.protocol === 'https:') &&
+	(context.options.allowCrossOrigin ||
+		url.hostname === context.rootHostname);
 
 const stripUndefined = <T extends object>(value: T): Partial<T> =>
 	Object.fromEntries(
@@ -60,7 +77,13 @@ const fetchEntries = async (
 		}
 
 		const children = indexes.filter(index => {
-			const key = normalizeUrl(index);
+			const parsed = parseUrl(index);
+
+			if (!parsed || !isAllowedChild(parsed, context)) {
+				return false;
+			}
+
+			const key = normalizeUrl(parsed);
 
 			if (
 				depth + 1 > context.options.maxDepth ||
@@ -98,9 +121,11 @@ export const getSitemapEntries = async (
 	filteringRegex?: RegExp,
 	options: GetSitemapEntriesOptions = {}
 ): Promise<string[]> => {
+	const rootUrl = parseUrl(url);
 	const context: Context = {
 		options: { ...DEFAULT_OPTIONS, ...stripUndefined(options) },
-		visited: new Set([normalizeUrl(url)]),
+		rootHostname: rootUrl?.hostname ?? '',
+		visited: new Set(rootUrl ? [normalizeUrl(rootUrl)] : []),
 		fetched: 1
 	};
 

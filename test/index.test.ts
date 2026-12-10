@@ -157,3 +157,25 @@ test('maxSitemaps caps the total number of fetches', async () => {
 	assert.equal(server.total(), 3);
 });
 
+test('cross-host child sitemaps are skipped by default', async () => {
+	const indexServer = await startServer({
+		'/index.xml': () => sitemapIndex(`${foreignBase}/foreign.xml`)
+	});
+	try {
+		otherHost.hits.clear();
+		const entries = await getSitemapEntries(`${indexServer.base}/index.xml`);
+		assert.deepEqual(entries, []);
+		assert.equal(otherHost.total(), 0);
+
+		const allowed = await getSitemapEntries(
+			`${indexServer.base}/index.xml`,
+			undefined,
+			{ allowCrossOrigin: true }
+		);
+		assert.deepEqual(allowed, ['https://example.com/foreign']);
+		assert.equal(otherHost.hits.get('/foreign.xml'), 1);
+	} finally {
+		await indexServer.close();
+	}
+});
+
