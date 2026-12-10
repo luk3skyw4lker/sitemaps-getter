@@ -58,10 +58,19 @@ const normalizeUrl = (url: URL) => {
 	return normalized.href;
 };
 
+const MAX_REDIRECTS = 5;
+
+const stripBrackets = (hostname: string) => hostname.replace(/^\[|\]$/g, '');
+
+const isHttp = (protocol: string) =>
+	protocol === 'http:' || protocol === 'https:';
+
+const isAllowedHost = (hostname: string, context: Context) =>
+	context.options.allowCrossOrigin ||
+	stripBrackets(hostname) === stripBrackets(context.rootHostname);
+
 const isAllowedChild = (url: URL, context: Context) =>
-	(url.protocol === 'http:' || url.protocol === 'https:') &&
-	(context.options.allowCrossOrigin ||
-		url.hostname === context.rootHostname);
+	isHttp(url.protocol) && isAllowedHost(url.hostname, context);
 
 const stripUndefined = <T extends object>(value: T): Partial<T> =>
 	Object.fromEntries(
@@ -80,7 +89,20 @@ const fetchEntries = async (
 		const allResults: string[] = [];
 		const { data: xml } = await axios.get<string>(url, {
 			timeout: context.options.timeout,
-			maxContentLength: context.options.maxContentLength
+			maxContentLength: context.options.maxContentLength,
+			maxRedirects: MAX_REDIRECTS,
+			beforeRedirect: options => {
+				// Child sitemaps must not escape the root host via redirects. The
+				// root sitemap itself may redirect anywhere over http(s).
+				if (
+					!isHttp(options.protocol) ||
+					(depth > 0 && !isAllowedHost(options.hostname ?? '', context))
+				) {
+					throw new Error(
+						`redirect to ${options.protocol}//${options.hostname} not allowed`
+					);
+				}
+			}
 		});
 
 		const indexes = [...new Set(xml.replace(/\n|\r/g, '').match(locRegex))];

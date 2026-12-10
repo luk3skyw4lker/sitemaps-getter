@@ -4,7 +4,8 @@ import http from 'node:http';
 import { AddressInfo } from 'node:net';
 import { getSitemapEntries } from '../src';
 
-type Routes = Record<string, (base: string) => string>;
+type Route = (base: string) => string | { redirect: string };
+type Routes = Record<string, Route>;
 
 interface TestServer {
 	base: string;
@@ -26,8 +27,15 @@ const startServer = (routes: Routes): Promise<TestServer> =>
 				res.end();
 				return;
 			}
+			const body = route(base);
+			if (typeof body !== 'string') {
+				res.statusCode = 302;
+				res.setHeader('location', body.redirect);
+				res.end();
+				return;
+			}
 			res.setHeader('content-type', 'application/xml');
-			res.end(route(base));
+			res.end(body);
 		});
 		server.listen(0, '127.0.0.1', () => {
 			base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -78,7 +86,10 @@ before(async () => {
 		'/deep-0.xml': base => sitemapIndex(`${base}/deep-1.xml`),
 		'/deep-1.xml': base => sitemapIndex(`${base}/deep-2.xml`),
 		'/deep-2.xml': base => sitemapIndex(`${base}/deep-3.xml`),
-		'/deep-3.xml': () => urlset('https://example.com/deep')
+		'/deep-3.xml': () => urlset('https://example.com/deep'),
+		'/redirect-index.xml': base => sitemapIndex(`${base}/redirect-leaf.xml`),
+		'/redirect-leaf.xml': base => ({ redirect: `${base}/leaf-1.xml` }),
+		'/redirect-loop.xml': base => ({ redirect: `${base}/redirect-loop.xml` })
 	});
 	otherHost = await startServer({
 		'/foreign.xml': () => urlset('https://example.com/foreign')
@@ -215,4 +226,56 @@ test('rejects responses larger than maxContentLength', async () => {
 	} finally {
 		await big.close();
 	}
+});
+
+test('child redirects to another host are not followed by default', async () => {
+	const indexServer = await startServer({
+		'/index.xml': base => sitemapIndex(`${base}/child.xml`),
+		'/child.xml': () => ({ redirect: `${foreignBase}/foreign.xml` })
+	});
+	try {
+		otherHost.hits.clear();
+		const entries = await getSitemapEntries(`${indexServer.base}/index.xml`);
+		assert.deepEqual(entries, []);
+		assert.equal(indexServer.hits.get('/child.xml'), 1);
+		assert.equal(otherHost.total(), 0);
+
+		const allowed = await getSitemapEntries(
+			`${indexServer.base}/index.xml`,
+			undefined,
+			{ allowCrossOrigin: true }
+		);
+		assert.deepEqual(allowed, ['https://example.com/foreign']);
+		assert.equal(otherHost.hits.get('/foreign.xml'), 1);
+	} finally {
+		await indexServer.close();
+	}
+});
+
+test('child redirects on the same host are followed', async () => {
+	const entries = await getSitemapEntries(
+		`${server.base}/redirect-index.xml`
+	);
+	assert.deepEqual(entries, ['https://example.com/one']);
+});
+
+test('root sitemap may redirect to another host', async () => {
+	const rootServer = await startServer({
+		'/sitemap.xml': () => ({ redirect: `${foreignBase}/foreign.xml` })
+	});
+	try {
+		const entries = await getSitemapEntries(`${rootServer.base}/sitemap.xml`);
+		assert.deepEqual(entries, ['https://example.com/foreign']);
+	} finally {
+		await rootServer.close();
+	}
+});
+
+test('redirect loops are capped', { timeout: 5000 }, async () => {
+	server.hits.clear();
+	await assert.rejects(
+		getSitemapEntries(`${server.base}/redirect-loop.xml`),
+		/redirect/i
+	);
+	assert.ok((server.hits.get('/redirect-loop.xml') ?? 0) <= 6);
 });

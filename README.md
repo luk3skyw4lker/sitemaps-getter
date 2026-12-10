@@ -41,3 +41,5 @@ The optional third argument (`GetSitemapEntriesOptions`) accepts:
 | `maxContentLength` | `52428800` (50 MB)  | Maximum size in bytes of each sitemap response.                                                                                                             |
 
 Each sitemap URL is fetched at most once per call, so sitemap indexes that reference themselves or each other do not loop.
+
+At most 5 redirects are followed per request, and only to http(s) URLs. Redirects of child sitemaps must stay on the root sitemap's hostname unless `allowCrossOrigin` is `true`; the root sitemap itself may redirect to any host.
