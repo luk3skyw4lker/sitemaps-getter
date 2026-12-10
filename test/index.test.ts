@@ -1,0 +1,122 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { AddressInfo } from 'node:net';
+import { getSitemapEntries } from '../src';
+
+type Routes = Record<string, (base: string) => string>;
+
+interface TestServer {
+	base: string;
+	hits: Map<string, number>;
+	total: () => number;
+	close: () => Promise<void>;
+}
+
+const startServer = (routes: Routes): Promise<TestServer> =>
+	new Promise(resolve => {
+		const hits = new Map<string, number>();
+		let base = '';
+		const server = http.createServer((req, res) => {
+			const path = req.url ?? '/';
+			hits.set(path, (hits.get(path) ?? 0) + 1);
+			const route = routes[path];
+			if (!route) {
+				res.statusCode = 404;
+				res.end();
+				return;
+			}
+			res.setHeader('content-type', 'application/xml');
+			res.end(route(base));
+		});
+		server.listen(0, '127.0.0.1', () => {
+			base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+			resolve({
+				base,
+				hits,
+				total: () => [...hits.values()].reduce((a, b) => a + b, 0),
+				close: () =>
+					new Promise(done => {
+						server.closeAllConnections();
+						server.close(() => done());
+					})
+			});
+		});
+	});
+
+const sitemapIndex = (...locs: string[]) =>
+	`<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex>\n${locs
+		.map(loc => `  <sitemap><loc>${loc}</loc></sitemap>`)
+		.join('\n')}\n</sitemapindex>`;
+
+const urlset = (...locs: string[]) =>
+	`<?xml version="1.0" encoding="UTF-8"?>\n<urlset>\n${locs
+		.map(loc => `  <url><loc>${loc}</loc></url>`)
+		.join('\n')}\n</urlset>`;
+
+let server: TestServer;
+let otherHost: TestServer;
+let foreignBase: string;
+
+before(async () => {
+	server = await startServer({
+		'/urlset.xml': () =>
+			urlset(
+				'https://example.com/posts/a',
+				'https://example.com/posts/b',
+				'https://example.com/about'
+			),
+		'/self.xml': base => sitemapIndex(`${base}/self.xml`),
+		'/cycle-a.xml': base => sitemapIndex(`${base}/cycle-b.xml`),
+		'/cycle-b.xml': base => sitemapIndex(`${base}/cycle-a.xml`),
+		'/nested.xml': base =>
+			sitemapIndex(`${base}/nested-1.xml`, `${base}/nested-2.xml`),
+		'/nested-1.xml': base => sitemapIndex(`${base}/leaf-1.xml`),
+		'/nested-2.xml': base => sitemapIndex(`${base}/leaf-2.xml`),
+		'/leaf-1.xml': () => urlset('https://example.com/one'),
+		'/leaf-2.xml': () => urlset('https://example.com/two'),
+		'/deep-0.xml': base => sitemapIndex(`${base}/deep-1.xml`),
+		'/deep-1.xml': base => sitemapIndex(`${base}/deep-2.xml`),
+		'/deep-2.xml': base => sitemapIndex(`${base}/deep-3.xml`),
+		'/deep-3.xml': () => urlset('https://example.com/deep')
+	});
+	otherHost = await startServer({
+		'/foreign.xml': () => urlset('https://example.com/foreign')
+	});
+	// Different hostname (localhost vs 127.0.0.1) for the cross-host test.
+	foreignBase = otherHost.base.replace('127.0.0.1', 'localhost');
+});
+
+after(async () => {
+	await server.close();
+	await otherHost.close();
+});
+
+test('plain urlset returns all locs', async () => {
+	const entries = await getSitemapEntries(`${server.base}/urlset.xml`);
+	assert.deepEqual(entries.sort(), [
+		'https://example.com/about',
+		'https://example.com/posts/a',
+		'https://example.com/posts/b'
+	]);
+});
+
+test('filteringRegex still filters entries', async () => {
+	const entries = await getSitemapEntries(
+		`${server.base}/urlset.xml`,
+		/posts/g
+	);
+	assert.deepEqual(entries.sort(), [
+		'https://example.com/posts/a',
+		'https://example.com/posts/b'
+	]);
+});
+
+test('nested sitemap index across 2 levels', async () => {
+	const entries = await getSitemapEntries(`${server.base}/nested.xml`);
+	assert.deepEqual(entries.sort(), [
+		'https://example.com/one',
+		'https://example.com/two'
+	]);
+});
+
