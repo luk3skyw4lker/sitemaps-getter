@@ -179,3 +179,40 @@ test('cross-host child sitemaps are skipped by default', async () => {
 	}
 });
 
+test('times out on a slow server', async () => {
+	const slow = http.createServer(() => {
+		/* never respond */
+	});
+	await new Promise<void>(r => slow.listen(0, '127.0.0.1', () => r()));
+	const port = (slow.address() as AddressInfo).port;
+	try {
+		await assert.rejects(
+			getSitemapEntries(`http://127.0.0.1:${port}/sitemap.xml`, undefined, {
+				timeout: 200
+			}),
+			/timeout/i
+		);
+	} finally {
+		slow.closeAllConnections();
+		await new Promise(r => slow.close(r));
+	}
+});
+
+test('rejects responses larger than maxContentLength', async () => {
+	const big = await startServer({
+		'/big.xml': () =>
+			urlset(
+				...Array.from({ length: 1000 }, (_, i) => `https://example.com/${i}`)
+			)
+	});
+	try {
+		await assert.rejects(
+			getSitemapEntries(`${big.base}/big.xml`, undefined, {
+				maxContentLength: 1024
+			}),
+			/maxContentLength/
+		);
+	} finally {
+		await big.close();
+	}
+});
